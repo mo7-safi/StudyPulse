@@ -1,15 +1,14 @@
 // ============================================================
-// app.js – StudyPulse (نسخة متوافقة مع البوت)
+// app.js – StudyPulse (النسخة النهائية المتوافقة مع البوت)
 // ============================================================
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import {
   getFirestore, collection, doc, getDoc, getDocs, setDoc, updateDoc,
-  onSnapshot, arrayUnion, arrayRemove, serverTimestamp, query, orderBy,
-  increment, where, writeBatch
+  onSnapshot, arrayUnion, serverTimestamp, query, where
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-// إعدادات Firebase (تأكد أنها مطابقة لمشروعك)
+// إعدادات Firebase
 const firebaseConfig = {
   apiKey: "AIzaSyA5tqBGI7_6SF6EToxa3gia3bQUHDh77zI",
   authDomain: "studypulse-5fa5e.firebaseapp.com",
@@ -23,54 +22,31 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db  = getFirestore(app);
 
-// المتغيرات العامة
-let currentUser   = null;
-let activeTimers  = {};
-let radarUnsub    = null;
-let subjectsUnsub = null;
-let currentSubjectId   = null;
+let currentUser = null;
 
-// 🔐 نظام تسجيل الدخول (مبسط للمتصفح)
-window.toggleRegister = function() {
-  const isRegisterMode = document.getElementById('login-btn').textContent === 'إنشاء حساب';
-  const nameField = document.getElementById('login-name-field');
-  const btn       = document.getElementById('login-btn');
-  const toggle    = document.getElementById('toggle-register');
-  
-  if (!isRegisterMode) {
-    nameField.classList.remove('hidden');
-    btn.textContent = 'إنشاء حساب';
-    toggle.innerHTML = 'لديك حساب؟ <span class="text-purple-400">تسجيل الدخول</span>';
-  } else {
-    nameField.classList.add('hidden');
-    btn.textContent = 'تسجيل الدخول';
-    toggle.innerHTML = 'ليس لديك حساب؟ <span class="text-purple-400">سجّل الآن</span>';
-  }
-};
-
+// 🔐 نظام تسجيل الدخول
 window.handleLogin = async function() {
   const username = document.getElementById('login-username').value.trim();
   const password = document.getElementById('login-password').value;
   const isRegister = document.getElementById('login-btn').textContent === 'إنشاء حساب';
 
-  if (!username || !password) { toast('يرجى ملء البيانات', 'error'); return; }
+  if (!username || !password) { alert('يرجى ملء البيانات'); return; }
 
   try {
     const userRef = doc(db, 'users', username);
     const snap = await getDoc(userRef);
 
     if (isRegister) {
-      if (snap.exists()) { toast('المستخدم موجود مسبقاً', 'error'); return; }
+      if (snap.exists()) { alert('المستخدم موجود مسبقاً'); return; }
       const displayName = document.getElementById('login-displayname').value.trim() || username;
       await setDoc(userRef, { username, password, displayName, points: 0, level: 1, streak: 0, lastStudyDate: '' });
       currentUser = { uid: username, displayName, points: 0, level: 1, streak: 0 };
     } else {
-      if (!snap.exists() || snap.data().password !== password) { toast('خطأ في البيانات', 'error'); return; }
-      const data = snap.data();
-      currentUser = { uid: username, ...data };
+      if (!snap.exists() || snap.data().password !== password) { alert('خطأ في البيانات'); return; }
+      currentUser = { uid: username, ...snap.data() };
     }
     initApp();
-  } catch (e) { console.error(e); toast('فشل الاتصال', 'error'); }
+  } catch (e) { console.error(e); alert('فشل الاتصال'); }
 };
 
 function initApp() {
@@ -78,7 +54,6 @@ function initApp() {
   document.getElementById('app').classList.remove('hidden');
   updateNavbarUI();
   listenSubjects();
-  listenRadar();
   showSection('subjects-section');
 }
 
@@ -86,33 +61,28 @@ function updateNavbarUI() {
   document.getElementById('navbar-username').textContent = currentUser.displayName;
   document.getElementById('user-points').textContent     = currentUser.points;
   document.getElementById('user-level').textContent      = currentUser.level;
-  document.getElementById('streak-count').textContent    = currentUser.streak || 0;
 }
 
-// 📚 جلب المواد من Firestore (معدل ليعمل مع إضافات البوت)
+// 📚 عرض المواد (تم تعديل المسميات لتتوافق مع البوت)
 function listenSubjects() {
-  // أزلنا الترتيب الزمني الإجباري مؤقتاً لضمان ظهور المواد حتى لو لم يضف البوت حقل createdAt
   const q = query(collection(db, 'subjects')); 
-  subjectsUnsub = onSnapshot(q, async (snap) => {
+  onSnapshot(q, async (snap) => {
     const grid = document.getElementById('subjects-grid');
     const emptyEl = document.getElementById('subjects-empty');
-    const loadingBadge = document.getElementById('subjects-loading-badge');
+    if (document.getElementById('subjects-loading-badge')) 
+        document.getElementById('subjects-loading-badge').classList.add('hidden');
     
-    if (loadingBadge) loadingBadge.classList.add('hidden');
     grid.innerHTML = '';
-
-    if (snap.empty) {
-      emptyEl.classList.remove('hidden');
-      return;
-    }
-
+    if (snap.empty) { emptyEl.classList.remove('hidden'); return; }
     emptyEl.classList.add('hidden');
-    
+
     for (const d of snap.docs) {
-      const subj = { id: d.id, ...d.data() };
-      
-      // جلب المحاضرات لحساب الإنجاز
-      const lecSnap = await getDocs(collection(db, 'subjects', subj.id, 'lectures'));
+      const data = d.data();
+      // الربط مع مسميات البوت (subject_name) أو مسميات الموقع (name)
+      const subjName = data.subject_name || data.name || "مادة غير مسمى";
+      const subjId = d.id;
+
+      const lecSnap = await getDocs(collection(db, 'subjects', subjId, 'lectures'));
       const total = lecSnap.size;
       const completed = lecSnap.docs.filter(l => (l.data().finishedBy || []).includes(currentUser.uid)).length;
       const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
@@ -122,7 +92,7 @@ function listenSubjects() {
       card.innerHTML = `
         <div class="flex items-start justify-between mb-3">
           <div>
-            <h3 class="font-black text-base text-white leading-tight">${subj.name}</h3>
+            <h3 class="font-black text-base text-white leading-tight">${subjName}</h3>
             <p class="text-xs text-gray-400 mt-1">${total} محاضرة</p>
           </div>
           <div class="text-2xl">📚</div>
@@ -131,66 +101,91 @@ function listenSubjects() {
           <div class="progress-bar-inner h-2" style="width:${pct}%"></div>
         </div>
       `;
-      card.onclick = () => openLecturesModal(subj.id, subj.name);
+      card.onclick = () => openLecturesModal(subjId, subjName);
       grid.appendChild(card);
     }
   });
 }
 
-// 📖 عرض المحاضرات
+// 📖 عرض المحاضرات (تم تعديل المسميات لتتوافق مع البوت)
 window.openLecturesModal = async function(subjectId, subjectName) {
-  currentSubjectId = subjectId;
   document.getElementById('modal-subject-name').textContent = subjectName;
   const modal = document.getElementById('lectures-modal');
   const listEl = document.getElementById('lectures-list');
+  const loadEl = document.getElementById('modal-loading');
   
   modal.showModal();
-  listEl.innerHTML = '<p class="text-center text-gray-400">جاري التحميل...</p>';
-
-  const snap = await getDocs(collection(db, 'subjects', subjectId, 'lectures'));
+  if (loadEl) loadEl.classList.remove('hidden');
   listEl.innerHTML = '';
 
-  if (snap.empty) {
-    listEl.innerHTML = '<p class="text-center text-gray-500 py-8">لا توجد محاضرات لهذه المادة</p>';
-    return;
-  }
+  try {
+    const snap = await getDocs(collection(db, 'subjects', subjectId, 'lectures'));
+    if (loadEl) loadEl.classList.add('hidden');
 
-  snap.forEach(docSnap => {
-    const lec = { id: docSnap.id, ...docSnap.data() };
-    const finished = (lec.finishedBy || []).includes(currentUser.uid);
-    
-    const item = document.createElement('div');
-    item.className = 'glass-card rounded-xl p-4 mb-2 flex justify-between items-center';
-    item.innerHTML = `
-      <div>
-        <h4 class="font-bold text-white">${lec.name}</h4>
-        <span class="text-xs text-gray-400">أنهى دراستها ${(lec.finishedBy || []).length} طالب</span>
-      </div>
-      <div class="flex gap-2">
-        ${!finished ? `<button onclick="markFinished('${subjectId}','${lec.id}')" class="bg-green-600 px-3 py-1 rounded text-xs text-white">أنهيت ✅</button>` : '<span class="text-green-400">✅</span>'}
-      </div>
-    `;
-    listEl.appendChild(item);
-  });
+    if (snap.empty) {
+      listEl.innerHTML = '<p class="text-center text-gray-500 py-8">لا توجد محاضرات حالياً</p>';
+      return;
+    }
+
+    snap.forEach(docSnap => {
+      const lecData = docSnap.data();
+      // الربط مع مسمى البوت (lec_name) أو الموقع (name)
+      const lecName = lecData.lec_name || lecData.name || "محاضرة غير مسمى";
+      const finished = (lecData.finishedBy || []).includes(currentUser.uid);
+      
+      const item = document.createElement('div');
+      item.className = 'glass-card rounded-xl p-4 mb-3 flex justify-between items-center';
+      item.innerHTML = `
+        <div>
+          <h4 class="font-bold text-white text-sm">${lecName}</h4>
+          <span class="text-xs text-gray-400">أنهى دراستها ${(lecData.finishedBy || []).length} طالب</span>
+        </div>
+        <div>
+          ${!finished ? `<button onclick="markFinished('${subjectId}','${docSnap.id}')" class="bg-purple-600 px-3 py-1.5 rounded-lg text-xs text-white font-bold">أنهيت ✅</button>` : '<span class="text-green-400 font-bold">مكتمل ✅</span>'}
+        </div>
+      `;
+      listEl.appendChild(item);
+    });
+  } catch (e) {
+    console.error(e);
+    listEl.innerHTML = '<p class="text-center text-red-400">خطأ في تحميل البيانات</p>';
+  }
 };
 
-// الدوال المساعدة للواجهة
+// ✅ تسجيل إنهاء المحاضرة
+window.markFinished = async function(subjectId, lectureId) {
+  try {
+    const lecRef = doc(db, 'subjects', subjectId, 'lectures', lectureId);
+    await updateDoc(lecRef, { finishedBy: arrayUnion(currentUser.uid) });
+    
+    // تحديث النقاط (بشكل مبسط)
+    const userRef = doc(db, 'users', currentUser.uid);
+    await updateDoc(userRef, { points: (currentUser.points || 0) + 10 });
+    currentUser.points += 10;
+    
+    updateNavbarUI();
+    alert('🎉 أحسنت! حصلت على 10 نقاط');
+    document.getElementById('lectures-modal').close();
+  } catch (e) { console.error(e); alert('حدث خطأ أثناء التحديث'); }
+};
+
 window.showSection = function(id) {
-  ['radar-section', 'subjects-section', 'leaderboard-section'].forEach(s => document.getElementById(s).classList.add('hidden'));
+  ['radar-section', 'subjects-section', 'leaderboard-section'].forEach(s => {
+    const el = document.getElementById(s);
+    if(el) el.classList.add('hidden');
+  });
   document.getElementById(id).classList.remove('hidden');
 };
 
 window.closeModal = () => document.getElementById('lectures-modal').close();
-
-window.toast = function(msg, type = 'info') {
-  alert(msg); // يمكنك استبدالها بنظام التوست الخاص بك
+window.toggleRegister = () => {
+    const btn = document.getElementById('login-btn');
+    const nameField = document.getElementById('login-name-field');
+    if (btn.textContent === 'تسجيل الدخول') {
+        btn.textContent = 'إنشاء حساب';
+        nameField.classList.remove('hidden');
+    } else {
+        btn.textContent = 'تسجيل الدخول';
+        nameField.classList.add('hidden');
+    }
 };
-
-// دالة تحديث حالة الدراسة (للرادار)
-function listenRadar() {
-  const q = query(collection(db, 'radar'), where('isStudying', '==', true));
-  onSnapshot(q, snap => {
-    const countEl = document.getElementById('active-count');
-    if(countEl) countEl.textContent = snap.size + ' طالب نشط';
-  });
-}
